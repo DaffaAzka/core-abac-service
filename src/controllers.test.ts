@@ -1,5 +1,30 @@
 import { describe, expect, it } from "bun:test";
+import { Elysia } from "elysia";
 import { app } from "./index";
+import { AccessManager, createAccessPlugin, MemoryAccessStore } from "./modules/access";
+import { createUserController } from "./modules/user";
+
+const createRoleRevokeTestApp = async () => {
+  const accessManager = new AccessManager({ store: new MemoryAccessStore() });
+  await accessManager.rbac.defineRole({
+    name: "admin",
+    rules: [{ action: "manage", subject: "all" }],
+  });
+  await accessManager.rbac.assign("admin", "admin");
+  await accessManager.rbac.assign("other-user", "admin");
+
+  const accessPlugin = createAccessPlugin(accessManager, {
+    resolvePrincipal: ({ request }) => {
+      const id = request.headers.get("x-user-id");
+      return id ? { id } : null;
+    },
+  });
+
+  return {
+    app: new Elysia().use(createUserController(accessManager, accessPlugin)),
+    accessManager,
+  };
+};
 
 describe("Elysia Feature Controllers Integration", () => {
   it("GET / returns root API metadata", async () => {
@@ -43,6 +68,37 @@ describe("Elysia Feature Controllers Integration", () => {
   it("GET /users/me requires authentication (401)", async () => {
     const res = await app.handle(new Request("http://localhost/users/me"));
     expect(res.status).toBe(401);
+  });
+
+  it("prevents an admin from revoking their own role", async () => {
+    const { app: userApp, accessManager } = await createRoleRevokeTestApp();
+    const res = await userApp.handle(
+      new Request("http://localhost/users/admin/roles/admin", {
+        method: "DELETE",
+        headers: { "x-user-id": "admin" },
+      })
+    );
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({
+      error: "Forbidden",
+      message: "You cannot revoke your own role",
+    });
+    expect(await accessManager.rbac.rolesOf("admin")).toEqual(["admin"]);
+  });
+
+  it("allows an admin to revoke another user's role", async () => {
+    const { app: userApp, accessManager } = await createRoleRevokeTestApp();
+    const res = await userApp.handle(
+      new Request("http://localhost/users/other-user/roles/admin", {
+        method: "DELETE",
+        headers: { "x-user-id": "admin" },
+      })
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ success: true });
+    expect(await accessManager.rbac.rolesOf("other-user")).toEqual([]);
   });
 
   it("OPTIONS /auth/sign-in handles CORS preflight with 204 or 200", async () => {

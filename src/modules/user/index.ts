@@ -78,7 +78,13 @@ export const createUserController = (
     // Revoke role from user (Protected by RBAC: requires manage all)
     .delete(
       "/:id/roles/:role",
-      async ({ params: { id, role } }) => {
+      async ({ params: { id, role }, principal, status }) => {
+        if (principal?.id === id) {
+          return status(403, {
+            error: "Forbidden",
+            message: "You cannot revoke your own role",
+          });
+        }
         return UserService.revokeRole(id, role, accessManager);
       },
       {
@@ -86,6 +92,7 @@ export const createUserController = (
         can: ["manage", "all"],
         response: {
           200: UserModel.successResponse,
+          403: UserModel.errorResponse,
         },
         detail: {
           tags: ["Users"],
