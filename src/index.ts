@@ -1,3 +1,4 @@
+import { cors } from "@elysiajs/cors";
 import { openapi } from "@elysia/openapi";
 import { Elysia } from "elysia";
 import { auth } from "./lib/auth";
@@ -68,6 +69,14 @@ export const accessPlugin = access(accessManager, {
 });
 
 export const app = new Elysia()
+  .use(
+    cors({
+      origin: true,
+      credentials: true,
+      allowedHeaders: ["Content-Type", "Authorization"],
+      methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+    })
+  )
   .use(
     openapi({
       documentation: {

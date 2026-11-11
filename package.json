@@ -9,6 +9,7 @@
     "@better-auth/prisma-adapter": "^1.7.15",
     "@casl/ability": "^7.1.1",
     "@elysia/openapi": "^1.4.16",
+    "@elysiajs/cors": "^1.4.3",
     "@prisma/adapter-pg": "7",
     "@prisma/client": "7",
     "better-auth": "^1.7.15",

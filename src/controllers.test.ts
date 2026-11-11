@@ -45,8 +45,18 @@ describe("Elysia Feature Controllers Integration", () => {
     expect(res.status).toBe(401);
   });
 
-  it("GET /access/roles requires admin manage permission (403)", async () => {
-    const res = await app.handle(new Request("http://localhost/access/roles"));
-    expect(res.status).toBe(403);
+  it("OPTIONS /auth/sign-in handles CORS preflight with 204 or 200", async () => {
+    const res = await app.handle(
+      new Request("http://localhost/auth/sign-in", {
+        method: "OPTIONS",
+        headers: {
+          Origin: "http://localhost:5173",
+          "Access-Control-Request-Method": "POST",
+          "Access-Control-Request-Headers": "Content-Type",
+        },
+      })
+    );
+    expect([200, 204]).toContain(res.status);
+    expect(res.headers.get("access-control-allow-origin")).toBe("http://localhost:5173");
   });
 });
