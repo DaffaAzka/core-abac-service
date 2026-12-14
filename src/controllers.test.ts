@@ -1,7 +1,13 @@
 import { describe, expect, it } from "bun:test";
 import { Elysia } from "elysia";
 import { app } from "./index";
-import { AccessManager, createAccessPlugin, MemoryAccessStore } from "./modules/access";
+import {
+  AccessManager,
+  createAccessController,
+  createAccessPlugin,
+  MemoryAccessStore,
+  subject,
+} from "./modules/access";
 import { createUserController } from "./modules/user";
 
 const createRoleRevokeTestApp = async () => {
@@ -99,6 +105,127 @@ describe("Elysia Feature Controllers Integration", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ success: true });
     expect(await accessManager.rbac.rolesOf("other-user")).toEqual([]);
+  });
+
+  it("creates a policy from permission-builder input and evaluates its conditions", async () => {
+    const accessManager = new AccessManager({ store: new MemoryAccessStore() });
+    await accessManager.rbac.defineRole({
+      name: "admin",
+      rules: [{ action: "manage", subject: "all" }],
+    });
+    const accessPlugin = createAccessPlugin(accessManager, {
+      resolvePrincipal: () => ({ id: "admin", roles: ["admin"] }),
+    });
+    const policyApp = new Elysia().use(
+      createAccessController(accessManager, accessPlugin)
+    );
+
+    const response = await policyApp.handle(
+      new Request("http://localhost/access/policies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Authors edit published posts",
+          appliesWhen: [
+            {
+              attribute: "isBusinessHours",
+              value: { kind: "boolean", value: true },
+            },
+          ],
+          permissions: [
+            {
+              action: "update",
+              subject: "Post",
+              effect: "allow",
+              scope: "owned",
+              ownerField: "authorId",
+              conditions: [
+                {
+                  field: "status",
+                  value: { kind: "text", value: "published" },
+                },
+              ],
+            },
+          ],
+        }),
+      })
+    );
+
+    expect(response.status).toBe(200);
+    const policy = await response.json();
+    expect(policy.target).toEqual({ "env.isBusinessHours": true });
+    expect(policy.rules).toEqual([
+      {
+        action: "update",
+        subject: "Post",
+        conditions: {
+          authorId: "${user.id}",
+          status: "published",
+        },
+      },
+    ]);
+
+    const ability = await accessManager.abilityFor(
+      { id: "author" },
+      { isBusinessHours: true }
+    );
+    expect(ability.rules).toEqual([
+      {
+        action: "update",
+        subject: "Post",
+        conditions: {
+          authorId: "author",
+          status: "published",
+        },
+      },
+    ]);
+    expect(
+      ability.can(
+        "update",
+        subject("Post", { authorId: "author", status: "published" })
+      )
+    ).toBe(true);
+    expect(
+      ability.can(
+        "update",
+        subject("Post", { authorId: "someone-else", status: "published" })
+      )
+    ).toBe(false);
+    expect(
+      ability.can(
+        "update",
+        subject("Post", { authorId: "author", status: "draft" })
+      )
+    ).toBe(false);
+
+    const outsideEnvironment = await accessManager.abilityFor(
+      { id: "author" },
+      { isBusinessHours: false }
+    );
+    expect(
+      outsideEnvironment.can(
+        "update",
+        subject("Post", { authorId: "author", status: "published" })
+      )
+    ).toBe(false);
+
+    const legacyResponse = await policyApp.handle(
+      new Request("http://localhost/access/policies", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Legacy policy input",
+          target: { "env.isBusinessHours": true },
+          rules: [{ action: "read", subject: "Post" }],
+        }),
+      })
+    );
+    expect(legacyResponse.status).toBe(200);
+    expect(await legacyResponse.json()).toMatchObject({
+      name: "Legacy policy input",
+      target: { "env.isBusinessHours": true },
+      rules: [{ action: "read", subject: "Post" }],
+    });
   });
 
   it("OPTIONS /auth/sign-in handles CORS preflight with 204 or 200", async () => {

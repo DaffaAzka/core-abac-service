@@ -102,6 +102,37 @@ export interface PolicyInput {
   enabled?: boolean;
 }
 
+export type PolicyConditionValue =
+  | { kind: "text"; value: string }
+  | { kind: "number"; value: number }
+  | { kind: "boolean"; value: boolean }
+  | { kind: "currentUser" };
+
+export interface PolicyConditionInput {
+  field: string;
+  value: PolicyConditionValue;
+}
+
+export interface PolicyBuilderPermissionInput {
+  action: string;
+  subject: string;
+  effect: "allow" | "deny";
+  scope?: "owned";
+  ownerField?: string;
+  conditions?: PolicyConditionInput[];
+}
+
+export interface PolicyBuilderInput {
+  name: string;
+  priority?: number;
+  enabled?: boolean;
+  appliesWhen?: Array<{
+    attribute: string;
+    value: PolicyConditionValue;
+  }>;
+  permissions: PolicyBuilderPermissionInput[];
+}
+
 export interface GrantInput {
   action: string | string[];
   subject: string | string[];
@@ -124,7 +155,60 @@ export interface AccessPluginOptions {
 // Elysia Validation Schemas (Single Source of Truth)
 // ============================================================================
 
+const policyConditionValueModel = t.Union([
+  t.Object({ kind: t.Literal("text"), value: t.String() }),
+  t.Object({ kind: t.Literal("number"), value: t.Number() }),
+  t.Object({ kind: t.Literal("boolean"), value: t.Boolean() }),
+  t.Object({ kind: t.Literal("currentUser") }),
+]);
+
+const policyBuilderConditionModel = t.Object({
+  field: t.String({ minLength: 1 }),
+  value: policyConditionValueModel,
+});
+
+const policyAppliesWhenModel = t.Object({
+  attribute: t.String({ minLength: 1 }),
+  value: policyConditionValueModel,
+});
+
+const policyBuilderPermissionModel = t.Object({
+  action: t.String({ minLength: 1 }),
+  subject: t.String({ minLength: 1 }),
+  effect: t.Union([t.Literal("allow"), t.Literal("deny")]),
+  scope: t.Optional(t.Literal("owned")),
+  ownerField: t.Optional(t.String()),
+  conditions: t.Optional(t.Array(policyBuilderConditionModel)),
+});
+
+const policyRuleModel = t.Object({
+  action: t.Union([t.String(), t.Array(t.String())]),
+  subject: t.Union([t.String(), t.Array(t.String())]),
+  conditions: t.Optional(t.Record(t.String(), t.Any())),
+  fields: t.Optional(t.Array(t.String())),
+  inverted: t.Optional(t.Boolean()),
+  reason: t.Optional(t.String()),
+});
+
+const legacyDefinePolicyBodyModel = t.Object({
+  name: t.String({ minLength: 1 }),
+  priority: t.Optional(t.Integer()),
+  enabled: t.Optional(t.Boolean()),
+  target: t.Optional(t.Record(t.String(), t.Any())),
+  rules: t.Array(policyRuleModel),
+});
+
+const definePolicyBuilderBodyModel = t.Object({
+  name: t.String({ minLength: 1 }),
+  priority: t.Optional(t.Integer()),
+  enabled: t.Optional(t.Boolean()),
+  appliesWhen: t.Optional(t.Array(policyAppliesWhenModel)),
+  permissions: t.Array(policyBuilderPermissionModel),
+});
+
 export const AccessModel = {
+  policyConditionValue: policyConditionValueModel,
+
   ruleDefinition: t.Object({
     action: t.Union([t.String(), t.Array(t.String())]),
     subject: t.Union([t.String(), t.Array(t.String())]),
@@ -152,22 +236,16 @@ export const AccessModel = {
     ),
   }),
 
-  definePolicyBody: t.Object({
-    name: t.String({ minLength: 1 }),
-    priority: t.Optional(t.Integer()),
-    enabled: t.Optional(t.Boolean()),
-    target: t.Optional(t.Record(t.String(), t.Any())),
-    rules: t.Array(
-      t.Object({
-        action: t.Union([t.String(), t.Array(t.String())]),
-        subject: t.Union([t.String(), t.Array(t.String())]),
-        conditions: t.Optional(t.Record(t.String(), t.Any())),
-        fields: t.Optional(t.Array(t.String())),
-        inverted: t.Optional(t.Boolean()),
-        reason: t.Optional(t.String()),
-      })
-    ),
-  }),
+  legacyDefinePolicyBody: legacyDefinePolicyBodyModel,
+
+  policyBuilderCondition: policyBuilderConditionModel,
+
+  definePolicyBuilderBody: definePolicyBuilderBodyModel,
+
+  definePolicyBody: t.Union([
+    legacyDefinePolicyBodyModel,
+    definePolicyBuilderBodyModel,
+  ]),
 
   grantBody: t.Object({
     action: t.Union([t.String(), t.Array(t.String())]),
@@ -205,5 +283,9 @@ export const AccessModel = {
 
 export type DefineRoleBody = typeof AccessModel.defineRoleBody.static;
 export type DefinePolicyBody = typeof AccessModel.definePolicyBody.static;
+export type LegacyDefinePolicyBody =
+  typeof AccessModel.legacyDefinePolicyBody.static;
+export type DefinePolicyBuilderBody =
+  typeof AccessModel.definePolicyBuilderBody.static;
 export type GrantBody = typeof AccessModel.grantBody.static;
 export type CheckPermissionBody = typeof AccessModel.checkPermissionBody.static;

@@ -13,6 +13,7 @@ import {
 import { authController } from "./modules/auth";
 import { createUserController } from "./modules/user";
 import { createPostController } from "./modules/post";
+import { createNavigationController } from "./modules/navigation";
 
 // Fallback to Memory store if database is placeholder or not configured
 const isPlaceholderDb =
@@ -91,6 +92,7 @@ export const app = new Elysia()
           { name: "Users", description: "User profiles and RBAC role assignments" },
           { name: "Posts", description: "Posts protected by CASL ABAC and ACL" },
           { name: "Access Control", description: "Dynamic RBAC, ABAC, and ACL administrative controls" },
+          { name: "Navigation", description: "Permission-filtered application navigation" },
         ],
       },
     })
@@ -105,6 +107,7 @@ export const app = new Elysia()
       users: "/users",
       posts: "/posts",
       access: "/access",
+      navigation: "/navigation",
     },
   }))
   .get("/health", () => ({
@@ -116,6 +119,7 @@ export const app = new Elysia()
   .use(authController)
   .use(createUserController(accessManager, accessPlugin))
   .use(createPostController(accessPlugin))
+  .use(createNavigationController(accessPlugin))
   .use(createAccessController(accessManager, accessPlugin));
 
 

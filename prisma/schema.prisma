@@ -122,3 +122,20 @@ model AccessGrant {
   @@index([userId])
   @@map("access_grants")
 }
+
+model NavItem {
+  id         String    @id @default(uuid())
+  key        String    @unique
+  labelKey   String    @map("label_key")
+  icon       String
+  href       String?
+  parentId   String?   @map("parent_id")
+  order      Int       @default(0)
+  permission String?
+  isActive   Boolean   @default(true) @map("is_active")
+  parent     NavItem?  @relation("NavItemTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children   NavItem[] @relation("NavItemTree")
+
+  @@index([parentId, order])
+  @@map("nav_items")
+}

@@ -17,6 +17,8 @@ import {
   type GrantInput,
   type GrantRecord,
   type PolicyInput,
+  type PolicyBuilderInput,
+  type PolicyConditionValue,
   type PolicyRecord,
   type Principal,
   type RoleInput,
@@ -139,6 +141,104 @@ export function validateRule(rule: RuleDefinition): RuleDefinition {
     validateConditions(rule.conditions, "Rule conditions");
   }
   return rule;
+}
+
+const ATTRIBUTE_PATH = /^[A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z_][A-Za-z0-9_-]*)*$/;
+
+function attributePath(value: string, label: string): string[] {
+  const segments = value.split(".");
+  if (
+    !ATTRIBUTE_PATH.test(value) ||
+    segments.some((segment) => FORBIDDEN_SEGMENTS.has(segment))
+  ) {
+    throw new AccessConfigError(`${label} must be a valid attribute name`);
+  }
+  return segments;
+}
+
+function policyConditionValue(value: PolicyConditionValue): unknown {
+  switch (value.kind) {
+    case "text":
+    case "number":
+    case "boolean":
+      return value.value;
+    case "currentUser":
+      return "${user.id}";
+  }
+}
+
+function assignCondition(
+  target: Record<string, unknown>,
+  path: string[],
+  value: unknown
+): void {
+  const field = path.join(".");
+  const conflictingField = Object.keys(target).find(
+    (existing) =>
+      existing === field ||
+      existing.startsWith(`${field}.`) ||
+      field.startsWith(`${existing}.`)
+  );
+  if (conflictingField) {
+    if (conflictingField !== field || JSON.stringify(target[field]) !== JSON.stringify(value)) {
+      throw new AccessConfigError(`Conflicting policy condition for ${field}`);
+    }
+    return;
+  }
+  target[field] = value;
+}
+
+export function toPolicyInput(input: PolicyBuilderInput): PolicyInput {
+  if (input.permissions.length === 0) {
+    throw new AccessConfigError("A policy must include at least one permission");
+  }
+
+  const target: Record<string, unknown> = {};
+  for (const condition of input.appliesWhen ?? []) {
+    assignCondition(
+      target,
+      [
+        "env",
+        attributePath(condition.attribute, "Environment attribute").join("."),
+      ],
+      policyConditionValue(condition.value)
+    );
+  }
+
+  const rules = input.permissions.map((permission) => {
+    const conditions: Record<string, unknown> = {};
+    if (permission.scope === "owned") {
+      const ownerField = permission.ownerField || "ownerId";
+      assignCondition(
+        conditions,
+        attributePath(ownerField, "Owner field"),
+        "${user.id}"
+      );
+    }
+    for (const condition of permission.conditions ?? []) {
+      assignCondition(
+        conditions,
+        attributePath(condition.field, "Resource field"),
+        policyConditionValue(condition.value)
+      );
+    }
+
+    return validateRule({
+      action: permission.action,
+      subject: permission.subject,
+      inverted: permission.effect === "deny" || undefined,
+      conditions: Object.keys(conditions).length > 0 ? conditions : undefined,
+    });
+  });
+
+  if (Object.keys(target).length > 0) validateConditions(target, "Policy target");
+  return {
+    name: input.name,
+    priority: input.priority,
+    enabled: input.enabled,
+    target: Object.keys(target).length > 0 ? target : undefined,
+    rules,
+  };
 }
 
 // ============================================================================
@@ -755,6 +855,10 @@ export abstract class AccessService {
   }
 
   static async definePolicy(manager: AccessManager, data: DefinePolicyBody) {
+    if ("permissions" in data) {
+      return manager.abac.definePolicy(toPolicyInput(data as PolicyBuilderInput));
+    }
+
     return manager.abac.definePolicy({
       name: data.name,
       priority: data.priority,
